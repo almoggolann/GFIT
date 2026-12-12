@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, setSetting, uid, type Exercise, type Muscle, type PlannedExercise, type Workout } from '../db'
 import { getRotation, fmtDuration } from '../lib'
-import { TECHNIQUE } from '../technique'
+import { techniqueFor, type TechniqueCard } from '../technique'
+import { TechniqueView } from '../TechniqueView'
 import { Btn, Card, Sheet, Stepper } from '../ui'
-import { SwapSheet, TechniqueView } from './LiveWorkout'
+import { SwapSheet } from './LiveWorkout'
 
 const MUSCLES: Muscle[] = ['רגליים', 'ישבן', 'ירך אחורית', 'חזה', 'גב', 'כתפיים', 'יד קדמית', 'יד אחורית', 'בטן']
 
@@ -16,7 +17,8 @@ export default function PlanScreen() {
     return { ids, idx, workouts, exercises }
   }, [])
   const [openW, setOpenW] = useState<string | null>(null)
-  const [tech, setTech] = useState<string | null>(null)
+  const [tech, setTech] = useState<TechniqueCard | null>(null)
+  const [confirmReset, setConfirmReset] = useState(false)
   const [newEx, setNewEx] = useState(false)
 
   if (!data) return null
@@ -64,25 +66,27 @@ export default function PlanScreen() {
       </div>
 
       <Card className="space-y-2">
-        <div className="font-bold">כרטיסי טכניקה</div>
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(TECHNIQUE).map(([k, t]) => (
-            <button key={k} className="rounded-lg bg-card2 px-3 py-1.5 text-sm" onClick={() => setTech(k)}>{t.title.split(':')[0]}</button>
-          ))}
-        </div>
+        <div className="font-bold">איפוס הסבב</div>
+        <p className="text-sm text-muted">מחזיר את "האימון הבא" לאימון הראשון בסבב ({workouts.get(ids[0])?.name}). ההיסטוריה לא נמחקת.</p>
+        {!confirmReset
+          ? <Btn kind="soft" className="w-full" onClick={() => setConfirmReset(true)}>אפס את הסבב להתחלה</Btn>
+          : <div className="flex gap-2">
+              <Btn className="flex-1" onClick={async () => { await setSetting('rotationIndex', 0); setConfirmReset(false) }}>כן, אפס</Btn>
+              <Btn kind="soft" className="flex-1" onClick={() => setConfirmReset(false)}>ביטול</Btn>
+            </div>}
       </Card>
 
       <Btn kind="soft" className="w-full" onClick={() => setNewEx(true)}>+ תרגיל חדש לספרייה</Btn>
 
-      <Sheet open={!!tech} onClose={() => setTech(null)} title={tech ? TECHNIQUE[tech].title : ''}>
-        {tech && <TechniqueView id={tech} />}
+      <Sheet open={!!tech} onClose={() => setTech(null)} title={tech?.title ?? ''}>
+        {tech && <TechniqueView card={tech} />}
       </Sheet>
       <NewExerciseSheet open={newEx} onClose={() => setNewEx(false)} />
     </div>
   )
 }
 
-function WorkoutEditor({ w, exercises, onTech }: { w: Workout; exercises: Map<string, Exercise>; onTech: (k: string) => void }) {
+function WorkoutEditor({ w, exercises, onTech }: { w: Workout; exercises: Map<string, Exercise>; onTech: (c: TechniqueCard) => void }) {
   const [edit, setEdit] = useState<number | null>(null)
   const [swapIdx, setSwapIdx] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
@@ -128,7 +132,7 @@ function WorkoutEditor({ w, exercises, onTech }: { w: Workout; exercises: Map<st
                   <button className="rounded-lg bg-bg px-3 py-1.5" onClick={() => moveItem(i, -1)}>הזז למעלה</button>
                   <button className="rounded-lg bg-bg px-3 py-1.5" onClick={() => moveItem(i, 1)}>הזז למטה</button>
                   <button className="rounded-lg bg-bg px-3 py-1.5" onClick={() => setSwapIdx(i)}>החלף</button>
-                  {ex?.technique && <button className="rounded-lg bg-bg px-3 py-1.5" onClick={() => onTech(ex.technique!)}>טכניקה</button>}
+                  {ex && techniqueFor(ex.id, ex.technique) && <button className="rounded-lg bg-bg px-3 py-1.5" onClick={() => onTech(techniqueFor(ex.id, ex.technique)!)}>טכניקה</button>}
                   <button className="rounded-lg px-3 py-1.5 text-danger" onClick={() => { setEdit(null); save(w.items.filter((_, k) => k !== i)) }}>הסר</button>
                 </div>
               </div>

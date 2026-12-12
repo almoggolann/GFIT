@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, setSetting, uid, type Exercise, type PlannedExercise, type Session, type SetLog } from '../db'
 import { advanceRotation, beep, buildSets, e1rm, fmtDuration, isPR, lastSetsFor, progressionHint, readinessAdvice, round } from '../lib'
-import { TECHNIQUE } from '../technique'
+import { techniqueFor, warmupSets, type TechniqueCard } from '../technique'
+import { TechniqueView } from '../TechniqueView'
 import { Btn, Scale, Sheet, Stepper, Toast, useNow } from '../ui'
 
 export default function LiveWorkout({ session }: { session: Session }) {
@@ -15,7 +16,7 @@ export default function LiveWorkout({ session }: { session: Session }) {
   const [restEnd, setRestEnd] = useState<number>(0)
   const [restTotal, setRestTotal] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
-  const [tech, setTech] = useState<string | null>(null)
+  const [tech, setTech] = useState<TechniqueCard | null>(null)
   const [swapIdx, setSwapIdx] = useState<number | null>(null)
   const [finishing, setFinishing] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -101,7 +102,7 @@ export default function LiveWorkout({ session }: { session: Session }) {
             <ExerciseBlock key={exId + i} ex={ex} plan={workout?.items[i]} sessionId={session.id}
               sets={session.sets.filter(s => s.exerciseId === exId)}
               onUpdate={updateSet} onToggle={toggleDone} onAdd={() => addSet(exId)} onRemove={removeSet}
-              onTech={ex.technique ? () => setTech(ex.technique!) : undefined}
+              onTech={techniqueFor(ex.id, ex.technique) ? () => setTech(techniqueFor(ex.id, ex.technique)!) : undefined}
               onSwap={() => setSwapIdx(i)} />
           )
         })}
@@ -126,8 +127,8 @@ export default function LiveWorkout({ session }: { session: Session }) {
         </div>
       )}
 
-      <Sheet open={!!tech} onClose={() => setTech(null)} title={tech ? TECHNIQUE[tech]?.title : ''}>
-        {tech && TECHNIQUE[tech] && <TechniqueView id={tech} />}
+      <Sheet open={!!tech} onClose={() => setTech(null)} title={tech?.title ?? ''}>
+        {tech && <TechniqueView card={tech} />}
       </Sheet>
 
       <SwapSheet open={swapIdx !== null} current={swapIdx !== null ? exercises.get(session.exerciseIds[swapIdx]) : undefined}
@@ -182,6 +183,9 @@ function ExerciseBlock({
           {plan?.note && <div className="text-sm text-muted">💡 {plan.note}</div>}
           {lastTxt && <div className="text-xs text-muted">פעם קודמת (ק"ג×חזרות): <span className="num">{lastTxt}</span></div>}
           {hint && <div className="text-xs text-accent">↑ {hint.text}</div>}
+          {plan?.main && ex.kind === 'weight' && sets[0]?.weight > 0 && !sets[0].done && (
+            <div className="text-xs text-muted">חימום (ק"ג×חזרות): {warmupSets(sets[0].weight, ex.equipment === 'מוט').map((w, k) => <span key={k}>{k > 0 && ' ← '}<span className="num">{w.w}×{w.reps}</span></span>)}</div>
+          )}
           <div className="flex gap-2">
             {onTech && <button className="rounded-lg bg-card2 px-3 py-1.5 text-xs" onClick={onTech}>טכניקה</button>}
             <button className="rounded-lg bg-card2 px-3 py-1.5 text-xs" onClick={onSwap}>החלף תרגיל</button>
@@ -221,24 +225,6 @@ function ExerciseBlock({
         </div>
       )}
     </section>
-  )
-}
-
-export function TechniqueView({ id }: { id: string }) {
-  const t = TECHNIQUE[id]
-  return (
-    <div className="space-y-3">
-      {t.intro && <p className="text-sm text-muted">{t.intro}</p>}
-      <ol className="space-y-2">
-        {t.steps.map((s, i) => (
-          <li key={i} className="flex gap-3 rounded-xl bg-card2 p-3">
-            <span className="num font-bold text-accent">{i + 1}</span>
-            <div><div className="font-bold">{s.h}</div><div className="text-sm">{s.t}</div></div>
-          </li>
-        ))}
-      </ol>
-      {t.stop && <p className="rounded-xl border border-danger/50 p-3 text-sm">⚠️ {t.stop}</p>}
-    </div>
   )
 }
 

@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, type Workout } from '../db'
-import { calendarUrl, daysAgo, exportData, getRotation, readinessAdvice, skipRotation, startSession, unlockAudio, weekStart } from '../lib'
+import { calendarUrl, daysAgo, fmtTime, exportData, getRotation, readinessAdvice, skipRotation, startSession, unlockAudio, weekStart } from '../lib'
 import { Btn, Card, Scale, Sheet } from '../ui'
+import { TIPS } from '../technique'
+import { getCal, isShift, matchWorkout, recentShift, syncCalendar, type CalEvent } from '../calendar'
 
 export default function Home() {
   const data = useLiveQuery(async () => {
@@ -15,8 +17,30 @@ export default function Home() {
     const lastByWorkout = new Map<string, number>()
     for (const s of done) lastByWorkout.set(s.workoutId, Math.max(lastByWorkout.get(s.workoutId) ?? 0, s.startedAt))
     const lastBackupAt = await getSetting<number>('lastBackupAt', 0)
+    const cal = await getCal()
+    const rotNext = byId.get(ids[idx])
+    const nextOfType = (t: Workout['type']) => {
+      for (let k = 0; k < ids.length; k++) { const w = byId.get(ids[(idx + k) % ids.length]); if (w?.type === t) return w }
+    }
+    const now = Date.now()
+    const dayKey = (t: number) => new Date(t).toDateString()
+    const doneDays = new Set(done.map(s => `${s.workoutId}|${dayKey(s.startedAt)}`))
+    const upcoming = cal.events
+      .filter(e => e.end > now - 3600000 && e.start < now + 7 * 86400000)
+      .sort((a, b) => a.start - b.start)
+      .map(e => {
+        const w = matchWorkout(e, workouts, nextOfType)
+        return { e, w, shift: isShift(e), done: !!w && doneDays.has(`${w.id}|${dayKey(e.start)}`) }
+      })
+      .filter(x => x.shift || x.w)
+    const today = upcoming.find(x => x.w && !x.done && dayKey(x.e.start) === dayKey(now))
     return {
-      next: byId.get(ids[idx]),
+      next: today?.w ?? rotNext,
+      plannedToday: today?.e,
+      upcoming,
+      calConnected: !!cal.url,
+      calError: cal.error,
+      afterShift: !!recentShift(cal.events),
       rotation: ids.map(id => byId.get(id)).filter(Boolean) as Workout[],
       idx,
       all: workouts,
@@ -31,9 +55,12 @@ export default function Home() {
   const [startFor, setStartFor] = useState<Workout | null>(null)
   const [pickOther, setPickOther] = useState(false)
   const [calFor, setCalFor] = useState<Workout | null>(null)
+  const now = Date.now()
+  useEffect(() => { syncCalendar() }, [])
 
   if (!data) return null
-  const { next, rotation, idx, strengthWeek, runWeek, lastByWorkout, lastBackupAt, hasSessions } = data
+  const { next, rotation, idx, strengthWeek, runWeek, lastByWorkout, lastBackupAt, hasSessions, plannedToday, upcoming, calConnected, calError, afterShift } = data
+  const soon = plannedToday && plannedToday.start - now < 3600000 && now - plannedToday.start < 3600000
   const backupDue = hasSessions && Date.now() - lastBackupAt > 7 * 86400000
 
   return (
@@ -50,9 +77,15 @@ export default function Home() {
         </Card>
       )}
 
+      {soon && plannedToday && (
+        <div className="rounded-2xl bg-accent p-4 font-bold text-accent-ink">
+          ⏰ {plannedToday.start > now ? `האימון שלך מתחיל ב-${fmtTime(plannedToday.start)}` : `האימון שלך התחיל ב-${fmtTime(plannedToday.start)}`}. בהצלחה!
+        </div>
+      )}
+
       {next && (
         <Card className="space-y-3 bg-gradient-to-bl from-card2 to-card">
-          <div className="text-sm text-accent">האימון הבא בסבב</div>
+          <div className="text-sm text-accent">{plannedToday ? `מתוכנן ביומן להיום · ${fmtTime(plannedToday.start)}` : 'האימון הבא בסבב'}</div>
           <div>
             <div className="text-2xl font-bold">{next.name}</div>
             <div className="text-muted">{next.subtitle} · כ-{next.estMinutes} דק׳</div>
@@ -66,6 +99,11 @@ export default function Home() {
           </div>
         </Card>
       )}
+
+      <Card className="flex gap-3">
+        <span className="text-xl">💡</span>
+        <div><div className="text-xs text-accent">טיפ היום</div><div className="text-sm">{TIPS[Math.floor(Date.now() / 86400000) % TIPS.length]}</div></div>
+      </Card>
 
       <Card>
         <div className="mb-3 text-sm text-muted">השבוע (מיום ראשון)</div>
@@ -87,7 +125,23 @@ export default function Home() {
         </div>
       </Card>
 
-      <StartSheet workout={startFor} onClose={() => setStartFor(null)} />
+      {calConnected && (
+        <Card>
+          <div className="mb-2 flex items-baseline justify-between">
+            <span className="text-sm text-muted">ביומן, 7 הימים הקרובים</span>
+            <button className="text-xs text-accent" onClick={() => syncCalendar(true)}>רענן</button>
+          </div>
+          {calError && <div className="mb-2 text-xs text-danger">{calError}</div>}
+          {upcoming.length === 0 && <div className="text-sm text-muted">אין אימונים או משמרות ביומן. הוסף אירוע עם המילה "אימון" או "ריצה" בכותרת.</div>}
+          <div className="space-y-1.5">
+            {upcoming.map(({ e, w, shift, done }) => (
+              <CalRow key={e.id} e={e} label={shift ? e.title : w!.name} shift={shift} done={done} />
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <StartSheet workout={startFor} onClose={() => setStartFor(null)} afterShiftDefault={afterShift} />
 
       <Sheet open={pickOther} onClose={() => setPickOther(false)} title="בחר אימון">
         <div className="space-y-2">
@@ -121,10 +175,11 @@ function Progress({ label, value, target }: { label: string; value: number; targ
   )
 }
 
-function StartSheet({ workout, onClose }: { workout: Workout | null; onClose: () => void }) {
+function StartSheet({ workout, onClose, afterShiftDefault }: { workout: Workout | null; onClose: () => void; afterShiftDefault: boolean }) {
   const [sleep, setSleep] = useState(0)
   const [energy, setEnergy] = useState(0)
   const [afterShift, setAfterShift] = useState(false)
+  useEffect(() => { if (workout) setAfterShift(afterShiftDefault) }, [workout, afterShiftDefault])
   const ready = sleep > 0 && energy > 0
   const readiness = ready ? { sleep, energy, afterShift } : undefined
   const advice = readinessAdvice(readiness, workout?.type)
@@ -148,7 +203,7 @@ function StartSheet({ workout, onClose }: { workout: Workout | null; onClose: ()
           <Scale value={energy} onChange={setEnergy} labels={['אין', 'מלא']} />
         </div>
         <label className="flex items-center justify-between rounded-xl bg-card2 p-3">
-          <span>אני אחרי משמרת</span>
+          <span>אני אחרי משמרת{afterShiftDefault ? ' (זוהתה ביומן)' : ''}</span>
           <input type="checkbox" className="h-6 w-6 accent-[#a3e635]" checked={afterShift} onChange={e => setAfterShift(e.target.checked)} />
         </label>
         {advice && <div className="rounded-xl border border-accent/40 p-3 text-sm">{advice}</div>}
@@ -185,5 +240,15 @@ function CalendarSheet({ workout, onClose }: { workout: Workout | null; onClose:
         }}>פתח ביומן גוגל</Btn>
       </div>
     </Sheet>
+  )
+}
+
+function CalRow({ e, label, shift, done }: { e: CalEvent; label: string; shift: boolean; done: boolean }) {
+  const day = new Intl.DateTimeFormat('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric' }).format(e.start)
+  return (
+    <div className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm ${shift ? 'bg-bg text-muted' : 'bg-card2'}`}>
+      <span>{done ? '✓ ' : ''}{label}</span>
+      <span className="tnum text-muted">{day}{e.allDay ? '' : ` · ${fmtTime(e.start)}`}</span>
+    </div>
   )
 }
