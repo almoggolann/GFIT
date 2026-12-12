@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 // On GitHub Pages the app lives under /<repo>/. Override with BASE=/ for other hosts.
-const base = process.env.BASE ?? '/gfit/'
+const base = process.env.BASE ?? '/GFIT/'
 
 export default defineConfig({
   base,
