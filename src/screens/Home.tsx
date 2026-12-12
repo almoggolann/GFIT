@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getSetting, type Workout } from '../db'
-import { calendarUrl, daysAgo, fmtTime, exportData, getRotation, readinessAdvice, skipRotation, startSession, unlockAudio, weekStart } from '../lib'
+import { calendarUrl, daysAgo, fmtTime, exportData, getRotation, readinessAdvice, skipRotation, startSession, unlockAudio, weekStart, type Track } from '../lib'
 import { Btn, Card, Scale, Sheet } from '../ui'
 import { TIPS } from '../technique'
 import { getCal, isShift, matchWorkout, recentShift, syncCalendar, type CalEvent } from '../calendar'
 
 export default function Home() {
   const data = useLiveQuery(async () => {
-    const { ids, idx } = await getRotation()
     const workouts = await db.workouts.toArray()
     const byId = new Map(workouts.map(w => [w.id, w]))
+    const tracks = { strength: await getRotation('strength'), run: await getRotation('run') }
+    const nextOfType = (t: Track) => byId.get(tracks[t].ids[tracks[t].idx])
     const done = await db.sessions.where('status').equals('done').toArray()
     const ws = weekStart()
     const week = done.filter(s => s.startedAt >= ws)
@@ -18,10 +19,6 @@ export default function Home() {
     for (const s of done) lastByWorkout.set(s.workoutId, Math.max(lastByWorkout.get(s.workoutId) ?? 0, s.startedAt))
     const lastBackupAt = await getSetting<number>('lastBackupAt', 0)
     const cal = await getCal()
-    const rotNext = byId.get(ids[idx])
-    const nextOfType = (t: Workout['type']) => {
-      for (let k = 0; k < ids.length; k++) { const w = byId.get(ids[(idx + k) % ids.length]); if (w?.type === t) return w }
-    }
     const now = Date.now()
     const dayKey = (t: number) => new Date(t).toDateString()
     const doneDays = new Set(done.map(s => `${s.workoutId}|${dayKey(s.startedAt)}`))
@@ -33,16 +30,19 @@ export default function Home() {
         return { e, w, shift: isShift(e), done: !!w && doneDays.has(`${w.id}|${dayKey(e.start)}`) }
       })
       .filter(x => x.shift || x.w)
-    const today = upcoming.find(x => x.w && !x.done && dayKey(x.e.start) === dayKey(now))
+    const todayOf = (t: Track) => upcoming.find(x => x.w?.type === t && !x.done && dayKey(x.e.start) === dayKey(now))
+    const tS = todayOf('strength'), tR = todayOf('run')
+    const soonest = [tS, tR].filter(Boolean).map(x => x!.e).sort((a, b) => a.start - b.start)[0]
+    const row = (t: Track) => ({ list: tracks[t].ids.map(id => byId.get(id)).filter(Boolean) as Workout[], idx: tracks[t].idx })
     return {
-      next: today?.w ?? rotNext,
-      plannedToday: today?.e,
+      nextStrength: tS?.w ?? nextOfType('strength'), plannedStrength: tS?.e,
+      nextRun: tR?.w ?? nextOfType('run'), plannedRun: tR?.e,
+      soonest,
       upcoming,
       calConnected: !!cal.url,
       calError: cal.error,
       afterShift: !!recentShift(cal.events),
-      rotation: ids.map(id => byId.get(id)).filter(Boolean) as Workout[],
-      idx,
+      strengthRow: row('strength'), runRow: row('run'),
       all: workouts,
       strengthWeek: week.filter(s => s.type === 'strength').length,
       runWeek: week.filter(s => s.type === 'run').length,
@@ -59,9 +59,10 @@ export default function Home() {
   useEffect(() => { syncCalendar() }, [])
 
   if (!data) return null
-  const { next, rotation, idx, strengthWeek, runWeek, lastByWorkout, lastBackupAt, hasSessions, plannedToday, upcoming, calConnected, calError, afterShift } = data
-  const soon = plannedToday && plannedToday.start - now < 3600000 && now - plannedToday.start < 3600000
+  const { strengthWeek, runWeek, lastByWorkout, lastBackupAt, hasSessions, soonest, upcoming, calConnected, calError, afterShift } = data
+  const soon = soonest && soonest.start - now < 3600000 && now - soonest.start < 3600000
   const backupDue = hasSessions && Date.now() - lastBackupAt > 7 * 86400000
+  const start = (w: Workout) => { unlockAudio(); setStartFor(w) }
 
   return (
     <div className="space-y-4">
@@ -77,28 +78,23 @@ export default function Home() {
         </Card>
       )}
 
-      {soon && plannedToday && (
+      {soon && soonest && (
         <div className="rounded-2xl bg-accent p-4 font-bold text-accent-ink">
-          ⏰ {plannedToday.start > now ? `האימון שלך מתחיל ב-${fmtTime(plannedToday.start)}` : `האימון שלך התחיל ב-${fmtTime(plannedToday.start)}`}. בהצלחה!
+          ⏰ {soonest.start > now ? `האימון שלך מתחיל ב-${fmtTime(soonest.start)}` : `האימון שלך התחיל ב-${fmtTime(soonest.start)}`}. בהצלחה!
         </div>
       )}
 
-      {next && (
-        <Card className="space-y-3 bg-gradient-to-bl from-card2 to-card">
-          <div className="text-sm text-accent">{plannedToday ? `מתוכנן ביומן להיום · ${fmtTime(plannedToday.start)}` : 'האימון הבא בסבב'}</div>
-          <div>
-            <div className="text-2xl font-bold">{next.name}</div>
-            <div className="text-muted">{next.subtitle} · כ-{next.estMinutes} דק׳</div>
-            {lastByWorkout.get(next.id) && <div className="mt-1 text-xs text-muted">בפעם הקודמת: {daysAgo(lastByWorkout.get(next.id)!)}</div>}
-          </div>
-          <Btn className="w-full text-lg" onClick={() => { unlockAudio(); setStartFor(next) }}>התחל אימון</Btn>
-          <div className="flex gap-2">
-            <Btn kind="ghost" className="flex-1 py-2 text-sm" onClick={() => skipRotation()}>דלג</Btn>
-            <Btn kind="ghost" className="flex-1 py-2 text-sm" onClick={() => setPickOther(true)}>אימון אחר</Btn>
-            <Btn kind="ghost" className="flex-1 py-2 text-sm" onClick={() => setCalFor(next)}>הוסף ליומן</Btn>
-          </div>
-        </Card>
+      {data.nextStrength && (
+        <NextCard w={data.nextStrength} planned={data.plannedStrength} label="אימון הכוח הבא" big
+          last={lastByWorkout.get(data.nextStrength.id)} onStart={start}
+          onSkip={() => skipRotation('strength')} onCal={setCalFor} />
       )}
+      {data.nextRun && (
+        <NextCard w={data.nextRun} planned={data.plannedRun} label="הריצה הבאה"
+          last={lastByWorkout.get(data.nextRun.id)} onStart={start}
+          onSkip={() => skipRotation('run')} onCal={setCalFor} />
+      )}
+      <button className="w-full text-center text-sm text-muted" onClick={() => setPickOther(true)}>בחר אימון אחר</button>
 
       <Card className="flex gap-3">
         <span className="text-xl">💡</span>
@@ -113,16 +109,9 @@ export default function Home() {
         </div>
       </Card>
 
-      <Card>
-        <div className="mb-2 text-sm text-muted">הסבב</div>
-        <div className="flex flex-wrap items-center gap-1.5 text-sm">
-          {rotation.map((w, i) => (
-            <span key={w.id} className="flex items-center gap-1.5">
-              <span className={`rounded-full px-3 py-1 ${i === idx ? 'bg-accent font-bold text-accent-ink' : 'bg-card2'}`}>{w.name}</span>
-              {i < rotation.length - 1 && <span className="text-muted">←</span>}
-            </span>
-          ))}
-        </div>
+      <Card className="space-y-3">
+        <TrackRow title="מסלול כוח" row={data.strengthRow} />
+        <TrackRow title="מסלול ריצה" row={data.runRow} />
       </Card>
 
       {calConnected && (
@@ -249,6 +238,46 @@ function CalRow({ e, label, shift, done }: { e: CalEvent; label: string; shift: 
     <div className={`flex items-center justify-between rounded-xl px-3 py-2 text-sm ${shift ? 'bg-bg text-muted' : 'bg-card2'}`}>
       <span>{done ? '✓ ' : ''}{label}</span>
       <span className="tnum text-muted">{day}{e.allDay ? '' : ` · ${fmtTime(e.start)}`}</span>
+    </div>
+  )
+}
+
+function NextCard({ w, planned, label, big, last, onStart, onSkip, onCal }: {
+  w: Workout; planned?: CalEvent; label: string; big?: boolean; last?: number
+  onStart: (w: Workout) => void; onSkip: () => void; onCal: (w: Workout) => void
+}) {
+  return (
+    <Card className={`space-y-3 ${big || planned ? 'bg-gradient-to-bl from-card2 to-card' : ''}`}>
+      <div className="flex items-baseline justify-between">
+        <div className="text-sm text-accent">{planned ? `מתוכנן ביומן להיום · ${fmtTime(planned.start)}` : label}</div>
+        {last && <div className="text-xs text-muted">בפעם הקודמת: {daysAgo(last)}</div>}
+      </div>
+      <div>
+        <div className={`${big ? 'text-2xl' : 'text-xl'} font-bold`}>{w.name}</div>
+        <div className="text-sm text-muted">{w.subtitle} · כ-{w.estMinutes} דק׳</div>
+      </div>
+      <div className="flex gap-2">
+        <Btn className={`flex-[2] ${big ? 'text-lg' : ''}`} kind={big || planned ? 'primary' : 'soft'} onClick={() => onStart(w)}>התחל</Btn>
+        <Btn kind="ghost" className="flex-1 py-2 text-sm" onClick={onSkip}>דלג</Btn>
+        <Btn kind="ghost" className="flex-1 py-2 text-sm" onClick={() => onCal(w)}>ליומן</Btn>
+      </div>
+    </Card>
+  )
+}
+
+function TrackRow({ title, row }: { title: string; row: { list: Workout[]; idx: number } }) {
+  return (
+    <div>
+      <div className="mb-1.5 text-sm text-muted">{title}</div>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm">
+        {row.list.map((w, i) => (
+          <span key={w.id} className="flex items-center gap-1.5">
+            <span className={`rounded-full px-3 py-1 ${i === row.idx ? 'bg-accent font-bold text-accent-ink' : 'bg-card2'}`}>{w.name}</span>
+            {i < row.list.length - 1 && <span className="text-muted">←</span>}
+          </span>
+        ))}
+        {row.list.length > 1 && <span className="text-muted">↺</span>}
+      </div>
     </div>
   )
 }

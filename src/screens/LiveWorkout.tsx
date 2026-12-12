@@ -268,7 +268,7 @@ function FinishSheet({ open, session, exercises, onClose, onDone }: {
     await db.sessions.update(session.id, {
       status: 'done', endedAt: Date.now(), sets, feeling: feeling || undefined, notes: notes || undefined, updatedAt: Date.now(),
     })
-    await advanceRotation(session.workoutId)
+    await advanceRotation(session.workoutId, session.type)
     onDone()
   }
 

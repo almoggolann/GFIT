@@ -98,17 +98,42 @@ export const WORKOUTS: Wk[] = [
   },
 ]
 
-export const ROTATION = ['A', 'RE', 'B', 'RI', 'C']
+export const ROTATION = ['A', 'B', 'C']
+export const RUN_ROTATION = ['RE', 'RI']
 
 export async function ensureSeeded() {
   try { await navigator.storage?.persist?.() } catch { /* ignore */ }
   const count = await db.exercises.count()
-  if (count > 0) return
+  if (count > 0) { await migrateTracks(); return }
   const now = Date.now()
   await db.transaction('rw', db.exercises, db.workouts, db.settings, async () => {
     await db.exercises.bulkPut(EXERCISES.map(e => ({ ...e, updatedAt: now })))
     await db.workouts.bulkPut(WORKOUTS.map(w => ({ ...w, updatedAt: now })))
     await setSetting('rotation', ROTATION)
     await setSetting('rotationIndex', 0)
+    await setSetting('runRotation', RUN_ROTATION)
+    await setSetting('runRotationIndex', 0)
   })
+}
+
+/** v1 had one mixed rotation; split it into a strength track and a run track. */
+async function migrateTracks() {
+  if (await db.settings.get('runRotation')) return
+  const old = (await db.settings.get('rotation'))?.value as string[] ?? []
+  const oldIdx = ((await db.settings.get('rotationIndex'))?.value as number) ?? 0
+  const workouts = new Map((await db.workouts.toArray()).map(w => [w.id, w]))
+  const split = (type: 'strength' | 'run') => {
+    const ids = old.filter(id => workouts.get(id)?.type === type)
+    let idx = 0
+    for (let k = 0; k < old.length; k++) {
+      const id = old[(oldIdx + k) % old.length]
+      if (workouts.get(id)?.type === type) { idx = ids.indexOf(id); break }
+    }
+    return { ids, idx }
+  }
+  const st = split('strength'), run = split('run')
+  await setSetting('rotation', st.ids.length ? st.ids : ROTATION)
+  await setSetting('rotationIndex', st.idx)
+  await setSetting('runRotation', run.ids.length ? run.ids : RUN_ROTATION)
+  await setSetting('runRotationIndex', run.idx)
 }

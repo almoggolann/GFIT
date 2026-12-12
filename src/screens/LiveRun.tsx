@@ -130,7 +130,7 @@ function LogSheet({ open, onClose, session, kind, elapsed, onSaved }: {
       status: 'done', endedAt: Date.now(), updatedAt: Date.now(),
       run: { kind, distanceKm: dist, durationSec: sec, feeling: feeling || undefined },
     })
-    await advanceRotation(session.workoutId)
+    await advanceRotation(session.workoutId, session.type)
     onSaved()
   }
 

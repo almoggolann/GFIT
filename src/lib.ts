@@ -36,23 +36,34 @@ export function weekStart() {
   return d.getTime()
 }
 
-// ---------- rotation ----------
-export async function getRotation() {
-  const ids = await getSetting<string[]>('rotation', [])
-  const idx = await getSetting<number>('rotationIndex', 0)
+// ---------- rotation (two independent tracks: strength and runs) ----------
+export type Track = 'strength' | 'run'
+const KEYS: Record<Track, [string, string]> = {
+  strength: ['rotation', 'rotationIndex'],
+  run: ['runRotation', 'runRotationIndex'],
+}
+export async function getRotation(track: Track) {
+  const [k, ki] = KEYS[track]
+  const ids = await getSetting<string[]>(k, [])
+  const idx = await getSetting<number>(ki, 0)
   return { ids, idx: ids.length ? idx % ids.length : 0 }
 }
-export async function advanceRotation(fromWorkoutId?: string) {
-  const { ids, idx } = await getRotation()
-  if (!ids.length) return
-  // if the finished workout is in the rotation, the next one is the one after it
-  const pos = fromWorkoutId ? ids.indexOf(fromWorkoutId) : -1
-  const next = ((pos >= 0 ? pos : idx) + 1) % ids.length
-  await setSetting('rotationIndex', next)
+export async function setRotation(track: Track, ids: string[], idx: number) {
+  const [k, ki] = KEYS[track]
+  await setSetting(k, ids); await setSetting(ki, idx)
 }
-export async function skipRotation() {
-  const { ids, idx } = await getRotation()
-  if (ids.length) await setSetting('rotationIndex', (idx + 1) % ids.length)
+export async function setRotationIndex(track: Track, idx: number) {
+  await setSetting(KEYS[track][1], idx)
+}
+export async function advanceRotation(fromWorkoutId: string, track: Track) {
+  const { ids, idx } = await getRotation(track)
+  if (!ids.length) return
+  const pos = ids.indexOf(fromWorkoutId)
+  await setRotationIndex(track, ((pos >= 0 ? pos : idx) + 1) % ids.length)
+}
+export async function skipRotation(track: Track) {
+  const { ids, idx } = await getRotation(track)
+  if (ids.length) await setRotationIndex(track, (idx + 1) % ids.length)
 }
 
 // ---------- history-driven prefill ----------

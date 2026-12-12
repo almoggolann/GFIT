@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, getSetting, setSetting, uid, type Exercise, type Muscle, type PlannedExercise, type Workout } from '../db'
-import { getRotation, fmtDuration } from '../lib'
+import { db, uid, type Exercise, type Muscle, type PlannedExercise, type Workout } from '../db'
+import { getRotation, setRotation, setRotationIndex, fmtDuration, type Track } from '../lib'
 import { techniqueFor, type TechniqueCard } from '../technique'
 import { TechniqueView } from '../TechniqueView'
 import { Btn, Card, Sheet, Stepper } from '../ui'
@@ -11,10 +11,11 @@ const MUSCLES: Muscle[] = ['רגליים', 'ישבן', 'ירך אחורית', '�
 
 export default function PlanScreen() {
   const data = useLiveQuery(async () => {
-    const { ids, idx } = await getRotation()
+    const strength = await getRotation('strength')
+    const run = await getRotation('run')
     const workouts = new Map((await db.workouts.toArray()).map(w => [w.id, w]))
     const exercises = new Map((await db.exercises.toArray()).map(e => [e.id, e]))
-    return { ids, idx, workouts, exercises }
+    return { strength, run, workouts, exercises }
   }, [])
   const [openW, setOpenW] = useState<string | null>(null)
   const [tech, setTech] = useState<TechniqueCard | null>(null)
@@ -22,24 +23,23 @@ export default function PlanScreen() {
   const [newEx, setNewEx] = useState(false)
 
   if (!data) return null
-  const { ids, idx, workouts, exercises } = data
+  const { workouts, exercises } = data
 
-  const move = async (i: number, d: number) => {
-    const r = await getSetting<string[]>('rotation', [])
-    const j = i + d
-    if (j < 0 || j >= r.length) return
-    const nextId = r[idx];
-    [r[i], r[j]] = [r[j], r[i]]
-    await setSetting('rotation', r)
-    await setSetting('rotationIndex', r.indexOf(nextId))
-  }
-
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-bold">תוכנית: גוף מלא בסבב</h1>
-      <p className="text-sm text-muted">האימונים רצים לפי הסדר הזה, בלי קשר לימי השבוע. סיום אימון מקדם את הסבב.</p>
-
-      <div className="space-y-2">
+  const section = (track: Track, title: string, desc: string) => {
+    const { ids, idx } = data[track]
+    const move = async (i: number, d: number) => {
+      const j = i + d
+      if (j < 0 || j >= ids.length) return
+      const r = [...ids]; const nextId = r[idx];
+      [r[i], r[j]] = [r[j], r[i]]
+      await setRotation(track, r, r.indexOf(nextId))
+    }
+    return (
+      <section className="space-y-2">
+        <div>
+          <h2 className="text-lg font-bold text-accent">{title}</h2>
+          <p className="text-sm text-muted">{desc}</p>
+        </div>
         {ids.map((id, i) => {
           const w = workouts.get(id)
           if (!w) return null
@@ -57,21 +57,33 @@ export default function PlanScreen() {
                   </div>
                   <div className="text-sm text-muted">{w.subtitle}</div>
                 </button>
-                {i !== idx && <button className="rounded-lg bg-card2 px-2 py-1 text-xs" onClick={() => setSetting('rotationIndex', i)}>קבע כבא</button>}
+                {i !== idx && <button className="rounded-lg bg-card2 px-2 py-1 text-xs" onClick={() => setRotationIndex(track, i)}>קבע כבא</button>}
               </div>
               {isOpen && <WorkoutEditor w={w} exercises={exercises} onTech={setTech} />}
             </Card>
           )
         })}
+      </section>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-2xl font-bold">תוכנית</h1>
+        <p className="text-sm text-muted">שני מסלולים נפרדים שרצים בסבב, בלי קשר לימי השבוע. סיום אימון מקדם רק את המסלול שלו, אז אפשר לשלב ריצה בכל מקום: A, B, ריצה, C, ריצה...</p>
       </div>
+
+      {section('strength', 'מסלול כוח · גוף מלא', 'מטרה: 3 בשבוע.')}
+      {section('run', 'מסלול ריצה', 'מטרה: 2 בשבוע. פעם בחודש: מבחן 3 ק"מ במקום הריצה האיכותית.')}
 
       <Card className="space-y-2">
         <div className="font-bold">איפוס הסבב</div>
-        <p className="text-sm text-muted">מחזיר את "האימון הבא" לאימון הראשון בסבב ({workouts.get(ids[0])?.name}). ההיסטוריה לא נמחקת.</p>
+        <p className="text-sm text-muted">מחזיר את שני המסלולים להתחלה ({workouts.get(data.strength.ids[0])?.name} ו{workouts.get(data.run.ids[0])?.name}). ההיסטוריה לא נמחקת.</p>
         {!confirmReset
           ? <Btn kind="soft" className="w-full" onClick={() => setConfirmReset(true)}>אפס את הסבב להתחלה</Btn>
           : <div className="flex gap-2">
-              <Btn className="flex-1" onClick={async () => { await setSetting('rotationIndex', 0); setConfirmReset(false) }}>כן, אפס</Btn>
+              <Btn className="flex-1" onClick={async () => { await setRotationIndex('strength', 0); await setRotationIndex('run', 0); setConfirmReset(false) }}>כן, אפס</Btn>
               <Btn kind="soft" className="flex-1" onClick={() => setConfirmReset(false)}>ביטול</Btn>
             </div>}
       </Card>
